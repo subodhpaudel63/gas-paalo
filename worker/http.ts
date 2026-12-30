@@ -1,8 +1,9 @@
 export class HttpError extends Error {
   status: number
-  constructor(status: number, code: string) { super(code); this.status = status }
+  data?: object
+  constructor(status: number, code: string, data?: object) { super(code); this.status = status; this.data = data }
 }
-export const fail = (status: number, code: string): never => { throw new HttpError(status, code) }
+export const fail = (status: number, code: string, data?: object): never => { throw new HttpError(status, code, data) }
 
 export async function body(req: Request): Promise<Record<string, unknown>> {
   // Requiring JSON also blocks cross-site form posts.

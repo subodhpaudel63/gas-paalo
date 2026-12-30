@@ -37,6 +37,16 @@
 **Modified:** `worker/{index,queue}.ts`, `shared/types.ts`, `src/App.tsx`, `src/index.css`, `src/components/ApiForm.tsx`, `src/lib/{api,i18n}.ts`, `src/features/*`
 **Migrations:** none. **New environment variables:** none.
 
+## Join limits and toasts
+- A number can hold one active request (existing), cannot join any queue for `COOLDOWN_DAYS` (default 30) after collecting, and can join at most 3 times in 24 hours. The same rules apply to walk-ins.
+- Success and action messages show as toasts. Explanatory text and the footer were removed.
+- **Migration:** `0006_household_index.sql` (index only). **New variable:** `COOLDOWN_DAYS`.
+- **Limit of the check:** it is per phone number, so a person with several SIM cards gets one allowance per number. Walk-ins need no OTP.
+
+## Sounds
+- Every toast plays a short tone (success, error, info), and the household page plays another when a waiting request becomes ready while it is open. The header has an on/off button, remembered per browser.
+- Browsers stay silent until the person has tapped or typed on the page.
+
 ## Run and deploy
     npm install
     cp .dev.vars.example .dev.vars

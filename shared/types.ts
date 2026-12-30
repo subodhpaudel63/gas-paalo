@@ -5,7 +5,7 @@ export interface Dealer extends Totals { id: number; name: string; area: string;
 /** What the public board may show. Counts and place only: never a household, phone or code. */
 export interface BoardDealer { id: number; name: string; area: string; lat: number | null; lng: number | null; received: number; collected: number; offered: number; available: number; waiting: number }
 export interface Board { dealers: BoardDealer[]; updatedAt: number }
-export interface RequestView { status: Status; position: number | null; code: string | null; expiresAt: number | null; dealerName: string }
+export interface RequestView { status: Status; position: number | null; code: string | null; expiresAt: number | null; dealerName: string; joinAfter: number | null }
 export interface QueueRow { id: number; name: string; phone: string; status: Status; createdAt: number; expiresAt: number | null }
 export interface DealerQueue { dealer: Dealer; rows: QueueRow[]; smsEnabled: boolean
   phone: string; expired: number; demo: boolean

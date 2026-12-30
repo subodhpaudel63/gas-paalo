@@ -6,9 +6,12 @@ import { changePassword, clearAttempts, countAttempt, history, retryMessage } fr
 import type { Env } from './env'
 import { body, fail, HttpError, text } from './http'
 import { collectedNote, REMINDER_DUE } from './notify'
-import { board, DEALERS, getDealer, join, sync } from './queue'
+import { board, cooldownMs, DEALERS, getDealer, join, sync } from './queue'
 import { requestOtp, verifyOtp } from './otp'
 import { flushSms, smsEnabled } from './sms'
+import { notifyDealer, QueueRoom } from './realtime'
+
+export { QueueRoom }
 
 /** A pin is optional. If given it must be inside Pokhara. */
 function pin(input: Record<string, unknown>): [number | null, number | null] {
@@ -17,7 +20,7 @@ function pin(input: Record<string, unknown>): [number | null, number | null] {
   return inPokhara(lat, lng) ? [lat, lng] : fail(400, 'invalid')
 }
 
-async function route(req: Request, env: Env): Promise<Response> {
+async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const path = new URL(req.url).pathname.slice('/api'.length)
   const is = (method: string, p: string) => req.method === method && path === p
   const limit = async () => {
@@ -33,6 +36,19 @@ async function route(req: Request, env: Env): Promise<Response> {
   // Public and read-only: no login, and no personal data in the answer.
   if (is('GET', '/board')) return ok(await board(env))
   if (is('GET', '/dealers')) return ok((await env.DB.prepare(`${DEALERS} ORDER BY d.name`).all()).results)
+
+  // Live updates. The socket only ever carries a "changed" ping, never queue data or pickup codes;
+  // the client reacts by refetching the exact REST endpoint it already has permission to read.
+  const wsToken = path.match(/^\/ws\/request\/([a-f0-9]{48})$/)?.[1]
+  if (wsToken && req.headers.get('upgrade') === 'websocket') {
+    const row = await env.DB.prepare('SELECT dealer_id AS dealerId FROM requests WHERE token=?').bind(wsToken).first<{ dealerId: number }>()
+    if (!row) return fail(404, 'missing')
+    return env.QUEUE_ROOM.get(env.QUEUE_ROOM.idFromName(`d:${row.dealerId}`)).fetch(new Request('https://do/connect', req))
+  }
+  if (is('GET', '/ws/dealer') && req.headers.get('upgrade') === 'websocket') {
+    const id = await requireDealer(env, req)
+    return env.QUEUE_ROOM.get(env.QUEUE_ROOM.idFromName(`d:${id}`)).fetch(new Request('https://do/connect', req))
+  }
   if (is('POST', '/otp')) {
     await limit()
     return ok(await requestOtp(env, await body(req)))
@@ -44,13 +60,17 @@ async function route(req: Request, env: Env): Promise<Response> {
       WHERE h.phone=? ORDER BY r.status IN ('WAITING','OFFERED') DESC, r.id DESC LIMIT 1`).bind(phone).first<{ token: string; dealerId: number }>()
     if (!row) return fail(404, 'noRequest')
     await sync(env, row.dealerId)
+    notifyDealer(env, ctx, row.dealerId, 'queue')
     return ok({ token: row.token })
   }
   if (is('POST', '/join')) {
     await limit()
     const input = await body(req)
     await verifyOtp(env, input)
-    return ok(await join(env, Number(input.dealerId), input))
+    const dealerId = Number(input.dealerId)
+    const result = await join(env, dealerId, input)
+    notifyDealer(env, ctx, dealerId, 'queue')
+    return ok(result)
   }
   const complaint = path.match(/^\/requests\/([a-f0-9]{48})\/complaint$/)?.[1]
   if (complaint && req.method === 'POST') {
@@ -63,15 +83,20 @@ async function route(req: Request, env: Env): Promise<Response> {
   const [, token, action] = path.match(/^\/requests\/([a-f0-9]{48})(\/cancel)?$/) ?? []
   if (token && action && req.method === 'POST') {
     await body(req)
-    const res = await env.DB.prepare(`UPDATE requests SET status='CANCELLED' WHERE token=? AND status='WAITING'`).bind(token).run()
-    return res.meta.changes ? ok() : fail(409, 'notWaiting')
+    const row = await env.DB.prepare(`UPDATE requests SET status='CANCELLED' WHERE token=? AND status='WAITING' RETURNING dealer_id AS dealerId`).bind(token).first<{ dealerId: number }>()
+    if (!row) return fail(409, 'notWaiting')
+    notifyDealer(env, ctx, row.dealerId, 'queue')
+    return ok()
   }
   if (token && !action && req.method === 'GET') {
     const row = await env.DB.prepare(`SELECT r.status, d.name AS dealerName, r.expires_at AS expiresAt,
       CASE WHEN r.status='OFFERED' THEN r.pickup_code END AS code,
-      CASE WHEN r.status='WAITING' THEN (SELECT COUNT(*) FROM requests q WHERE q.dealer_id=r.dealer_id AND q.status='WAITING' AND q.id<=r.id) END AS position
-      FROM requests r JOIN dealers d ON d.id=r.dealer_id WHERE r.token=?`).bind(token).first()
-    return row ? ok(row) : fail(404, 'missing')
+      CASE WHEN r.status='WAITING' THEN (SELECT COUNT(*) FROM requests q WHERE q.dealer_id=r.dealer_id AND q.status='WAITING' AND q.id<=r.id) END AS position,
+      (SELECT MAX(collected_at) FROM requests c WHERE c.household_id=r.household_id) AS lastCollected
+      FROM requests r JOIN dealers d ON d.id=r.dealer_id WHERE r.token=?`).bind(token).first<{ lastCollected: number | null }>()
+    if (!row) return fail(404, 'missing')
+    const { lastCollected, ...view } = row
+    return ok({ ...view, joinAfter: lastCollected ? lastCollected + cooldownMs(env) : null })
   }
 
   if (is('POST', '/dealer/signup') || is('POST', '/dealer/login')) {
@@ -128,7 +153,11 @@ async function route(req: Request, env: Env): Promise<Response> {
     return ok()
   }
   if (path === '/dealer/retry') return ok(await retryMessage(env, id, Number(input.id)))
-  if (path === '/dealer/walkin') return ok(await join(env, id, input))
+  if (path === '/dealer/walkin') {
+    const result = await join(env, id, input)
+    notifyDealer(env, ctx, id, 'queue')
+    return ok(result)
+  }
   if (path === '/dealer/stock') {
     const quantity = Number(input.quantity)
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > 500) fail(400, 'quantity')
@@ -136,6 +165,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     await env.DB.prepare('INSERT OR IGNORE INTO stock_entries (dealer_id, quantity, submit_token, created_at) VALUES (?,?,?,?)')
       .bind(id, quantity, text(input.submitToken, 'invalid', 36, 36), Date.now()).run()
     await sync(env, id)
+    notifyDealer(env, ctx, id, 'queue')
     return ok()
   }
   if (path === '/dealer/verify') {
@@ -143,7 +173,9 @@ async function route(req: Request, env: Env): Promise<Response> {
     const now = Date.now()
     const [res] = await env.DB.batch([env.DB.prepare(`UPDATE requests SET status='COLLECTED', collected_at=?1 WHERE dealer_id=?2 AND pickup_code=?3 AND status='OFFERED' AND expires_at>?1`)
       .bind(now, id, String(input.code).trim()), collectedNote(env, id, now)])
-    return res.meta.changes ? ok() : fail(409, 'wrongCode')
+    if (!res.meta.changes) return fail(409, 'wrongCode')
+    notifyDealer(env, ctx, id, 'queue')
+    return ok()
   }
   return fail(404, 'missing')
 }
@@ -151,21 +183,22 @@ async function route(req: Request, env: Env): Promise<Response> {
 export default {
   async fetch(req, env, ctx) {
     try {
-      const res = await route(req, env)
+      const res = await route(req, env, ctx)
+      if (res.status === 101) return res // WebSocket upgrade: headers are fixed by the handshake, leave it untouched
       if (req.method === 'POST') ctx.waitUntil(flushSms(env))
       res.headers.set('cache-control', 'no-store')
       return res
     } catch (error) {
-      if (error instanceof HttpError) return Response.json({ error: error.message }, { status: error.status })
+      if (error instanceof HttpError) return Response.json({ error: error.message, ...error.data }, { status: error.status })
       console.error(error)
       // An out-of-date database gets its own message, so the cause is visible on screen.
       if (/no such (table|column)/.test(String(error))) return Response.json({ error: 'setup' }, { status: 500 })
       return Response.json({ error: 'server' }, { status: 500 })
     }
   },
-  async scheduled(_event, env) {
+  async scheduled(_event, env, ctx) {
     const { results } = await env.DB.prepare(REMINDER_DUE).bind(Date.now()).all<{ id: number }>()
-    for (const { id } of results) await sync(env, id)
+    for (const { id } of results) { await sync(env, id); notifyDealer(env, ctx, id, 'queue') }
     await env.DB.prepare('DELETE FROM sessions WHERE expires_at<=?').bind(Date.now()).run()
     await flushSms(env)
   },
