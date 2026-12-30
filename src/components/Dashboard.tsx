@@ -6,7 +6,7 @@ import { useLang } from '../lib/i18n'
 export interface DashPage { to: string; label: string; icon: Icon; count?: number }
 
 /** Sidebar on wide screens, bottom tab bar on phones. Shared by admin and supplier. */
-export function Dashboard({ label, pages, onNavigate, onLogout, children }: { label: string; pages: DashPage[]; onNavigate: () => void; onLogout: () => unknown; children: ReactNode }) {
+export function Dashboard({ label, pages, onNavigate, onLogout, children }: { label: string; pages: DashPage[]; onNavigate?: () => void; onLogout: () => unknown; children: ReactNode }) {
   const { t, num } = useLang()
   return <div className="admin-layout">
     <nav className="admin-nav" aria-label={label}>

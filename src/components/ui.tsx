@@ -3,6 +3,14 @@ import { Ban, CircleAlert, CircleCheck, Clock, Hourglass, Inbox, PackageCheck, t
 import type { Status } from '../../shared/types'
 import { useLang } from '../lib/i18n'
 
+/** Initials in a soft coloured tile. The colour comes from the name, so a person always keeps the same one. */
+export function Avatar({ name, size }: { name: string; size?: 'big' }) {
+  const words = name.trim().split(/\s+/).filter(Boolean)
+  const initials = ((words[0]?.[0] ?? '') + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase()
+  const tone = [...name].reduce((n, c) => n + c.charCodeAt(0), 0) % 4
+  return <span className={`avatar tone-${tone} ${size ?? ''}`} aria-hidden="true">{initials}</span>
+}
+
 export type Tone = 'wait' | 'ready' | 'done' | 'muted' | 'bad'
 
 /** A small coloured label. The words always carry the meaning, so colour is never the only signal. */

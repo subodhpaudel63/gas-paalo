@@ -10,6 +10,7 @@ const errors: Record<string, [string, string]> = {
   area: ['Enter the area.', 'क्षेत्र लेख्नुहोस्।'],
   phone: ['Enter a 10-digit mobile number starting 96, 97 or 98.', '९६, ९७ वा ९८ बाट सुरु हुने १० अङ्कको नम्बर लेख्नुहोस्।'],
   password: ['Use at least 8 characters.', 'कम्तीमा ८ अक्षर राख्नुहोस्।'],
+  limit: ['This number has joined too many times today. Try again tomorrow.', 'यो नम्बरबाट आज धेरै पटक पालो लिइयो। भोलि प्रयास गर्नुहोस्।'],
   duplicate: ['This number is already in a queue.', 'यो नम्बर पहिले नै पालोमा छ।'],
   quantity: ['Enter 1 to 500 cylinders.', '१ देखि ५०० सिलिन्डर लेख्नुहोस्।'],
   wrongCode: ['Code is wrong, used or expired.', 'कोड गलत, प्रयोग भइसकेको वा म्याद सकिएको छ।'],
@@ -40,12 +41,21 @@ const statuses: Record<Status, [string, string]> = {
 export function useLang() {
   const { lang, toggle } = useContext(LangContext)
   const t = (en: string, ne: string) => (lang === 'en' ? en : ne)
+  const date = (at: number) => new Date(at).toLocaleString(lang === 'ne' ? 'ne-NP' : 'en-GB', { timeZone: 'Asia/Kathmandu', dateStyle: 'medium', timeStyle: 'short' })
+  const locale = lang === 'ne' ? 'ne-NP' : 'en-GB'
+  const day = (at: number) => new Date(at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' })
+  /** "08:28" for today, "Yesterday", otherwise "27 Dec". */
+  const when = (at: number) => day(at) === day(Date.now()) ? new Date(at).toLocaleTimeString(locale, { timeZone: 'Asia/Kathmandu', hour: '2-digit', minute: '2-digit' })
+    : day(at) === day(Date.now() - 86_400_000) ? t('Yesterday', 'हिजो') : new Date(at).toLocaleDateString(locale, { timeZone: 'Asia/Kathmandu', day: 'numeric', month: 'short' })
   return {
-    lang, toggle, t,
+    lang, toggle, t, date, when,
     status: (s: Status) => t(...statuses[s]),
-    problem: (code: string) => t(...(errors[code] ?? ['Something went wrong. Try again.', 'केही गडबड भयो। फेरि प्रयास गर्नुहोस्।'])),
+    problem: (code: string) => {
+      const [key, until] = code.split(':')
+      if (key === 'cooldown') return t(`This number collected a cylinder recently. It can join again after ${date(Number(until))}.`, `यो नम्बरले हालै सिलिन्डर लिएको छ। ${date(Number(until))} पछि फेरि पालो लिन सकिन्छ।`)
+      return t(...(errors[key] ?? ['Something went wrong. Try again.', 'केही गडबड भयो। फेरि प्रयास गर्नुहोस्।']))
+    },
     num: (n: number) => n.toLocaleString(lang === 'ne' ? 'ne-NP' : 'en-US'),
     time: (at: number) => new Date(at).toLocaleTimeString(lang === 'ne' ? 'ne-NP' : 'en-GB', { timeZone: 'Asia/Kathmandu', hour: '2-digit', minute: '2-digit' }),
-    date: (at: number) => new Date(at).toLocaleString(lang === 'ne' ? 'ne-NP' : 'en-GB', { timeZone: 'Asia/Kathmandu', dateStyle: 'medium', timeStyle: 'short' }),
   }
 }

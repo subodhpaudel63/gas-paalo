@@ -88,6 +88,7 @@ You already have the D1 database. These are the steps from there.
    |---|---|
    | `APP_URL` | Your live address, for example `https://gas-paalo.your-name.workers.dev` (no trailing slash). It is used in SMS links |
    | `OFFER_HOURS` | How long a household has to collect (default 24) |
+   | `COOLDOWN_DAYS` | Days a number must wait after collecting before it can join any queue again (default 30, `0` turns it off) |
    | `SMS_PROVIDER` | `none` (default), `sparrow` or `textbee` |
 
 4. Create the tables in your Cloudflare database (run again after any new migration):
@@ -134,5 +135,6 @@ Set `SMS_PROVIDER` to `sparrow` or `textbee`, add that provider's secrets, remov
 | Dealer cannot log in, "waiting for approval" | Approve the dealer (admin page or the curl command) |
 | "SMS is unavailable" when joining | Turn on `DEMO_OTP=true`, or set up an SMS provider |
 | Admin page says wrong token | `ADMIN_TOKEN` in `.dev.vars` (local) or the secret (live) must match what you type. Restart `npm run dev` after editing `.dev.vars` |
+| A number that just collected cannot join again | This is the cooldown. For local testing put `COOLDOWN_DAYS=0` in `.dev.vars` |
 | "Too many tries" | The rate limit allows 10 requests a minute per address and route. Wait a minute |
 | Migration command cannot find the database | `database_name` in `wrangler.jsonc` and in the `db:` scripts must match your D1 name |

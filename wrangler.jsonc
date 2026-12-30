@@ -5,6 +5,8 @@
   "assets": { "not_found_handling": "single-page-application", "run_worker_first": ["/api/*"] },
   "d1_databases": [{ "binding": "DB", "database_name": "gas-paalo", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
   "ratelimits": [{ "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }],
+  "durable_objects": { "bindings": [{ "name": "QUEUE_ROOM", "class_name": "QueueRoom" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["QueueRoom"] }],
   "triggers": { "crons": ["* * * * *"] },
-  "vars": { "APP_URL": "http://localhost:5173", "OFFER_HOURS": "24", "SMS_PROVIDER": "none" }
+  "vars": { "APP_URL": "http://localhost:5173", "OFFER_HOURS": "24", "COOLDOWN_DAYS": "30", "SMS_PROVIDER": "none" }
 }
