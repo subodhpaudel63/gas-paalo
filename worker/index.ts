@@ -1,0 +1,149 @@
+import { isPhone, normalizePhone } from '../shared/types'
+import { checkPassword, endSession, hashPassword, requireDealer, startSession } from './auth'
+import { adminAction, overview } from './admin'
+import { changePassword, clearAttempts, countAttempt, history, retryMessage } from './dealer'
+import type { Env } from './env'
+import { body, fail, HttpError, text } from './http'
+import { collectedNote, REMINDER_DUE } from './notify'
+import { DEALERS, getDealer, join, sync } from './queue'
+import { requestOtp, verifyOtp } from './otp'
+import { flushSms, smsEnabled } from './sms'
+
+async function route(req: Request, env: Env): Promise<Response> {
+  const path = new URL(req.url).pathname.slice('/api'.length)
+  const is = (method: string, p: string) => req.method === method && path === p
+  const limit = async () => {
+    const { success } = await env.LIMITER.limit({ key: `${path}:${req.headers.get('cf-connecting-ip')}` })
+    if (!success) fail(429, 'slow')
+  }
+  const ok = (data: unknown = { ok: true }, headers?: HeadersInit) => Response.json(data, { headers })
+
+  if (is('GET', '/dealers')) return ok((await env.DB.prepare(`${DEALERS} ORDER BY d.name`).all()).results)
+  if (is('POST', '/otp')) {
+    await limit()
+    return ok(await requestOtp(env, await body(req)))
+  }
+  if (is('POST', '/track')) {
+    await limit()
+    const phone = await verifyOtp(env, await body(req))
+    const row = await env.DB.prepare(`SELECT r.token, r.dealer_id AS dealerId FROM requests r JOIN households h ON h.id=r.household_id
+      WHERE h.phone=? ORDER BY r.status IN ('WAITING','OFFERED') DESC, r.id DESC LIMIT 1`).bind(phone).first<{ token: string; dealerId: number }>()
+    if (!row) return fail(404, 'noRequest')
+    await sync(env, row.dealerId)
+    return ok({ token: row.token })
+  }
+  if (is('POST', '/join')) {
+    await limit()
+    const input = await body(req)
+    await verifyOtp(env, input)
+    return ok(await join(env, Number(input.dealerId), input))
+  }
+  const complaint = path.match(/^\/requests\/([a-f0-9]{48})\/complaint$/)?.[1]
+  if (complaint && req.method === 'POST') {
+    await limit()
+    const message = text((await body(req)).message, 'complaint', 10, 500)
+    const res = await env.DB.prepare('INSERT OR IGNORE INTO complaints (request_id, body, created_at) SELECT id, ?, ? FROM requests WHERE token=?')
+      .bind(message, Date.now(), complaint).run()
+    return res.meta.changes ? ok() : fail(409, 'complained')
+  }
+  const [, token, action] = path.match(/^\/requests\/([a-f0-9]{48})(\/cancel)?$/) ?? []
+  if (token && action && req.method === 'POST') {
+    await body(req)
+    const res = await env.DB.prepare(`UPDATE requests SET status='CANCELLED' WHERE token=? AND status='WAITING'`).bind(token).run()
+    return res.meta.changes ? ok() : fail(409, 'notWaiting')
+  }
+  if (token && !action && req.method === 'GET') {
+    const row = await env.DB.prepare(`SELECT r.status, d.name AS dealerName, r.expires_at AS expiresAt,
+      CASE WHEN r.status='OFFERED' THEN r.pickup_code END AS code,
+      CASE WHEN r.status='WAITING' THEN (SELECT COUNT(*) FROM requests q WHERE q.dealer_id=r.dealer_id AND q.status='WAITING' AND q.id<=r.id) END AS position
+      FROM requests r JOIN dealers d ON d.id=r.dealer_id WHERE r.token=?`).bind(token).first()
+    return row ? ok(row) : fail(404, 'missing')
+  }
+
+  if (is('POST', '/dealer/signup') || is('POST', '/dealer/login')) {
+    await limit()
+    const input = await body(req)
+    const phone = normalizePhone(String(input.phone ?? ''))
+    if (!isPhone(phone)) fail(400, 'phone')
+    const password = text(input.password, 'password', 8, 100)
+    if (path === '/dealer/signup') {
+      const res = await env.DB.prepare('INSERT OR IGNORE INTO dealers (name, area, phone, password_hash, created_at) VALUES (?,?,?,?,?)')
+        .bind(text(input.name, 'name'), text(input.area, 'area'), phone, await hashPassword(password), Date.now()).run()
+      return res.meta.changes ? ok() : fail(409, 'exists')
+    }
+    await countAttempt(env, phone)
+    const dealer = await env.DB.prepare('SELECT id, password_hash, approved, blocked FROM dealers WHERE phone=?').bind(phone).first<{ id: number; password_hash: string; approved: number; blocked: string | null }>()
+    if (!dealer || !(await checkPassword(password, dealer.password_hash))) return fail(401, 'credentials')
+    await clearAttempts(env, phone)
+    if (!dealer.approved) fail(403, dealer.blocked?.toLowerCase() ?? 'pending')
+    return ok({ ok: true }, { 'set-cookie': await startSession(env, dealer.id) })
+  }
+  if (is('POST', '/dealer/logout')) return ok({ ok: true }, { 'set-cookie': await endSession(env, req) })
+
+  if (path.startsWith('/admin/')) {
+    await limit()
+    if (!env.ADMIN_TOKEN || req.headers.get('authorization') !== `Bearer ${env.ADMIN_TOKEN}`) fail(401, 'admin')
+  }
+  if (is('GET', '/admin/overview')) return ok(await overview(env))
+  if (is('POST', '/admin/action')) return ok(await adminAction(env, await body(req)))
+  if (is('POST', '/admin/approve')) {
+    const res = await env.DB.prepare('UPDATE dealers SET approved=1, blocked=NULL WHERE phone=?').bind(normalizePhone(String((await body(req)).phone))).run()
+    return res.meta.changes ? ok() : fail(404, 'missing')
+  }
+
+  if (!path.startsWith('/dealer/')) fail(404, 'missing')
+  const id = await requireDealer(env, req)
+  if (is('GET', '/dealer/queue')) {
+    await sync(env, id)
+    const { results } = await env.DB.prepare(`SELECT r.id, h.name, h.phone, r.status, r.created_at AS createdAt, r.expires_at AS expiresAt
+      FROM requests r JOIN households h ON h.id=r.household_id WHERE r.dealer_id=?
+      ORDER BY r.status IN ('WAITING','OFFERED') DESC, r.id LIMIT 500`).bind(id).all()
+    return ok({ dealer: await getDealer(env, id), rows: results, smsEnabled: smsEnabled(env), ...await history(env, id) })
+  }
+  if (req.method !== 'POST') fail(404, 'missing')
+  const input = await body(req)
+  if (path === '/dealer/password') {
+    await limit()
+    return ok({ ok: true }, { 'set-cookie': await changePassword(env, id, input) })
+  }
+  if (path === '/dealer/retry') return ok(await retryMessage(env, id, Number(input.id)))
+  if (path === '/dealer/walkin') return ok(await join(env, id, input))
+  if (path === '/dealer/stock') {
+    const quantity = Number(input.quantity)
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 500) fail(400, 'quantity')
+    // A repeated submit_token is ignored, so a double click counts once.
+    await env.DB.prepare('INSERT OR IGNORE INTO stock_entries (dealer_id, quantity, submit_token, created_at) VALUES (?,?,?,?)')
+      .bind(id, quantity, text(input.submitToken, 'invalid', 36, 36), Date.now()).run()
+    await sync(env, id)
+    return ok()
+  }
+  if (path === '/dealer/verify') {
+    await limit()
+    const now = Date.now()
+    const [res] = await env.DB.batch([env.DB.prepare(`UPDATE requests SET status='COLLECTED', collected_at=?1 WHERE dealer_id=?2 AND pickup_code=?3 AND status='OFFERED' AND expires_at>?1`)
+      .bind(now, id, String(input.code).trim()), collectedNote(env, id, now)])
+    return res.meta.changes ? ok() : fail(409, 'wrongCode')
+  }
+  return fail(404, 'missing')
+}
+
+export default {
+  async fetch(req, env, ctx) {
+    try {
+      const res = await route(req, env)
+      if (req.method === 'POST') ctx.waitUntil(flushSms(env))
+      res.headers.set('cache-control', 'no-store')
+      return res
+    } catch (error) {
+      if (error instanceof HttpError) return Response.json({ error: error.message }, { status: error.status })
+      console.error(error)
+      return Response.json({ error: 'server' }, { status: 500 })
+    }
+  },
+  async scheduled(_event, env) {
+    const { results } = await env.DB.prepare(REMINDER_DUE).bind(Date.now()).all<{ id: number }>()
+    for (const { id } of results) await sync(env, id)
+    await env.DB.prepare('DELETE FROM sessions WHERE expires_at<=?').bind(Date.now()).run()
+    await flushSms(env)
+  },
+} satisfies ExportedHandler<Env>

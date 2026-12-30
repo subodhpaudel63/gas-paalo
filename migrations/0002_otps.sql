@@ -1,0 +1,4 @@
+CREATE TABLE otps (
+  phone TEXT PRIMARY KEY, code_hash TEXT NOT NULL, sent_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0
+);
