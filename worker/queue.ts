@@ -1,4 +1,4 @@
-import type { Dealer, Lang } from '../shared/types'
+import type { Board, Dealer, Lang } from '../shared/types'
 import { isPhone, normalizePhone } from '../shared/types'
 import { randomToken } from './auth'
 import type { Env } from './env'
@@ -6,7 +6,7 @@ import { fail, text } from './http'
 import { expiredNote, nearNote, reminderNote } from './notify'
 
 const MAX_BATCH = 500
-export const DEALERS = `SELECT d.id, d.name, d.area,
+export const DEALERS = `SELECT d.id, d.name, d.area, d.lat, d.lng,
   (SELECT COALESCE(SUM(quantity),0) FROM stock_entries WHERE dealer_id=d.id) AS received,
   (SELECT COUNT(*) FROM requests WHERE dealer_id=d.id AND status='OFFERED') AS offered,
   (SELECT COUNT(*) FROM requests WHERE dealer_id=d.id AND status='COLLECTED') AS collected,
@@ -15,6 +15,19 @@ export const DEALERS = `SELECT d.id, d.name, d.area,
 
 export const getDealer = async (env: Env, id: number) =>
   (await env.DB.prepare(`${DEALERS} AND d.id=?`).bind(id).first<Dealer>()) ?? fail(404, 'unavailable')
+
+/**
+ * Public board data. Fields are copied one by one, so a column added to DEALERS later cannot leak.
+ * Available = received - offered - collected, the same rule the queue uses to allocate.
+ */
+export async function board(env: Env): Promise<Board> {
+  const { results } = await env.DB.prepare(`${DEALERS} ORDER BY d.name`).all<Dealer>()
+  return {
+    updatedAt: Date.now(),
+    dealers: results.map(d => ({ id: d.id, name: d.name, area: d.area, lat: d.lat, lng: d.lng, received: d.received, collected: d.collected, offered: d.offered,
+      available: Math.max(0, d.received - d.offered - d.collected), waiting: d.waiting })),
+  }
+}
 
 const codes = () => {
   const set = new Set<string>()

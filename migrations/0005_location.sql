@@ -1,0 +1,2 @@
+ALTER TABLE dealers ADD COLUMN lat REAL;
+ALTER TABLE dealers ADD COLUMN lng REAL;
