@@ -1,0 +1,7 @@
+# Copy to .dev.vars for local use. In production: npx wrangler secret put NAME
+# Local demo only: shows the OTP on screen. Never set this in production.
+DEMO_OTP=true
+ADMIN_TOKEN=replace-with-a-long-random-string
+SPARROW_TOKEN=
+SPARROW_FROM=
+TEXTBEE_API_KEY=

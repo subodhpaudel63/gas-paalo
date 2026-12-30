@@ -4,6 +4,8 @@ import type { Lang, Status } from '../../shared/types'
 export const LangContext = createContext<{ lang: Lang; toggle: () => void }>({ lang: 'ne', toggle: () => {} })
 
 const errors: Record<string, [string, string]> = {
+  weak: ['Use at least 8 characters with a letter and a number.', 'अक्षर र अङ्क सहित कम्तीमा ८ राख्नुहोस्।'],
+  setup: ['The database needs an update. Run the database migrations.', 'डाटाबेस अद्यावधिक गर्न आवश्यक छ।'],
   name: ['Enter a full name.', 'पूरा नाम लेख्नुहोस्।'],
   area: ['Enter the area.', 'क्षेत्र लेख्नुहोस्।'],
   phone: ['Enter a 10-digit mobile number starting 96, 97 or 98.', '९६, ९७ वा ९८ बाट सुरु हुने १० अङ्कको नम्बर लेख्नुहोस्।'],
@@ -19,11 +21,16 @@ const errors: Record<string, [string, string]> = {
   noRequest: ['No queue request found.', 'कुनै पालो भेटिएन।'],
   locked: ['Too many password tries. Wait 15 minutes.', 'धेरै पटक गलत पासवर्ड। १५ मिनेट पर्खनुहोस्।'],
   rejected: ['This registration was rejected.', 'यो दर्ता अस्वीकृत भयो।'],
-  suspended: ['This dealer is suspended.', 'यो विक्रेता निलम्बित छ।'],
+  suspended: ['This supplier account was removed. Contact the administrator.', 'यो विक्रेता निलम्बित छ।'],
   admin: ['Wrong admin token.', 'एडमिन टोकन मिलेन।'],
   complaint: ['Write 10 to 500 characters.', '१० देखि ५०० अक्षर लेख्नुहोस्।'],
   complained: ['A complaint is already open.', 'एउटा गुनासो पहिले नै खुला छ।'],
   slow: ['Too many tries. Wait a minute.', 'धेरै प्रयास भयो। एक मिनेट पर्खनुहोस्।'],
+  network: ['No connection. Check your internet and try again.', 'इन्टरनेट जडान छैन। जाँच गरेर फेरि प्रयास गर्नुहोस्।'],
+  notWaiting: ['Only a waiting request can be cancelled.', 'प्रतीक्षामा रहेको अनुरोध मात्र रद्द गर्न सकिन्छ।'],
+  missing: ['Not found.', 'भेटिएन।'],
+  unavailable: ['This dealer is not available.', 'यो विक्रेता उपलब्ध छैन।'],
+  login: ['Please log in.', 'कृपया लगइन गर्नुहोस्।'],
 }
 const statuses: Record<Status, [string, string]> = {
   WAITING: ['Waiting', 'प्रतीक्षामा'], OFFERED: ['Ready for pickup', 'लिन तयार'], COLLECTED: ['Collected', 'लिइसकेको'],
@@ -37,6 +44,8 @@ export function useLang() {
     lang, toggle, t,
     status: (s: Status) => t(...statuses[s]),
     problem: (code: string) => t(...(errors[code] ?? ['Something went wrong. Try again.', 'केही गडबड भयो। फेरि प्रयास गर्नुहोस्।'])),
+    num: (n: number) => n.toLocaleString(lang === 'ne' ? 'ne-NP' : 'en-US'),
+    time: (at: number) => new Date(at).toLocaleTimeString(lang === 'ne' ? 'ne-NP' : 'en-GB', { timeZone: 'Asia/Kathmandu', hour: '2-digit', minute: '2-digit' }),
     date: (at: number) => new Date(at).toLocaleString(lang === 'ne' ? 'ne-NP' : 'en-GB', { timeZone: 'Asia/Kathmandu', dateStyle: 'medium', timeStyle: 'short' }),
   }
 }

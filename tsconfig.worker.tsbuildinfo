@@ -1,1 +1,1 @@
-{"root":["./worker/admin.ts","./worker/auth.ts","./worker/dealer.ts","./worker/env.ts","./worker/http.ts","./worker/index.ts","./worker/otp.ts","./worker/queue.ts","./worker/sms.ts","./shared/types.ts"],"version":"5.9.3"}
+{"root":["./worker/admin.ts","./worker/auth.ts","./worker/dealer.ts","./worker/env.ts","./worker/http.ts","./worker/index.ts","./worker/notify.ts","./worker/otp.ts","./worker/queue.ts","./worker/sms.ts","./shared/types.ts"],"version":"5.9.3"}

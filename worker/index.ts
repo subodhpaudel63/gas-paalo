@@ -1,3 +1,4 @@
+import { inPokhara } from '../shared/pokhara'
 import { isPhone, normalizePhone } from '../shared/types'
 import { checkPassword, endSession, hashPassword, requireDealer, startSession } from './auth'
 import { adminAction, overview } from './admin'
@@ -5,9 +6,16 @@ import { changePassword, clearAttempts, countAttempt, history, retryMessage } fr
 import type { Env } from './env'
 import { body, fail, HttpError, text } from './http'
 import { collectedNote, REMINDER_DUE } from './notify'
-import { DEALERS, getDealer, join, sync } from './queue'
+import { board, DEALERS, getDealer, join, sync } from './queue'
 import { requestOtp, verifyOtp } from './otp'
 import { flushSms, smsEnabled } from './sms'
+
+/** A pin is optional. If given it must be inside Pokhara. */
+function pin(input: Record<string, unknown>): [number | null, number | null] {
+  if (!input.lat && !input.lng) return [null, null]
+  const lat = Number(input.lat), lng = Number(input.lng)
+  return inPokhara(lat, lng) ? [lat, lng] : fail(400, 'invalid')
+}
 
 async function route(req: Request, env: Env): Promise<Response> {
   const path = new URL(req.url).pathname.slice('/api'.length)
@@ -18,6 +26,12 @@ async function route(req: Request, env: Env): Promise<Response> {
   }
   const ok = (data: unknown = { ok: true }, headers?: HeadersInit) => Response.json(data, { headers })
 
+  // Browsers send Origin on POSTs: refuse those from other sites.
+  const origin = req.headers.get('origin')
+  if (req.method === 'POST' && origin && origin !== new URL(req.url).origin) fail(403, 'invalid')
+
+  // Public and read-only: no login, and no personal data in the answer.
+  if (is('GET', '/board')) return ok(await board(env))
   if (is('GET', '/dealers')) return ok((await env.DB.prepare(`${DEALERS} ORDER BY d.name`).all()).results)
   if (is('POST', '/otp')) {
     await limit()
@@ -67,13 +81,16 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (!isPhone(phone)) fail(400, 'phone')
     const password = text(input.password, 'password', 8, 100)
     if (path === '/dealer/signup') {
-      const res = await env.DB.prepare('INSERT OR IGNORE INTO dealers (name, area, phone, password_hash, created_at) VALUES (?,?,?,?,?)')
-        .bind(text(input.name, 'name'), text(input.area, 'area'), phone, await hashPassword(password), Date.now()).run()
+      if (!/\p{L}/u.test(password) || !/\p{N}/u.test(password)) fail(400, 'weak')
+      const res = await env.DB.prepare('INSERT OR IGNORE INTO dealers (name, area, phone, password_hash, created_at, lat, lng) VALUES (?,?,?,?,?,?,?)')
+        .bind(text(input.name, 'name'), text(input.area, 'area'), phone, await hashPassword(password), Date.now(), ...pin(input)).run()
       return res.meta.changes ? ok() : fail(409, 'exists')
     }
     await countAttempt(env, phone)
     const dealer = await env.DB.prepare('SELECT id, password_hash, approved, blocked FROM dealers WHERE phone=?').bind(phone).first<{ id: number; password_hash: string; approved: number; blocked: string | null }>()
-    if (!dealer || !(await checkPassword(password, dealer.password_hash))) return fail(401, 'credentials')
+    // Hash even for an unknown phone, so response time does not reveal who is registered.
+    const match = await checkPassword(password, dealer?.password_hash ?? 'none:none')
+    if (!dealer || !match) return fail(401, 'credentials')
     await clearAttempts(env, phone)
     if (!dealer.approved) fail(403, dealer.blocked?.toLowerCase() ?? 'pending')
     return ok({ ok: true }, { 'set-cookie': await startSession(env, dealer.id) })
@@ -106,6 +123,10 @@ async function route(req: Request, env: Env): Promise<Response> {
     await limit()
     return ok({ ok: true }, { 'set-cookie': await changePassword(env, id, input) })
   }
+  if (path === '/dealer/location') {
+    await env.DB.prepare('UPDATE dealers SET area=?, lat=?, lng=? WHERE id=?').bind(text(input.area, 'area'), ...pin(input), id).run()
+    return ok()
+  }
   if (path === '/dealer/retry') return ok(await retryMessage(env, id, Number(input.id)))
   if (path === '/dealer/walkin') return ok(await join(env, id, input))
   if (path === '/dealer/stock') {
@@ -137,6 +158,8 @@ export default {
     } catch (error) {
       if (error instanceof HttpError) return Response.json({ error: error.message }, { status: error.status })
       console.error(error)
+      // An out-of-date database gets its own message, so the cause is visible on screen.
+      if (/no such (table|column)/.test(String(error))) return Response.json({ error: 'setup' }, { status: 500 })
       return Response.json({ error: 'server' }, { status: 500 })
     }
   },
