@@ -81,6 +81,7 @@ export function Admin() {
   // Groups a sorted-by-time list into day headers: "Today", "Yesterday", or a date.
   const dayLabel = (at: number) => { const d = new Date(at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' })
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' })
+    // eslint-disable-next-line react-hooks/purity -- a relative day label must read the clock
     const yesterday = new Date(Date.now() - 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' })
     return d === today ? t('Today', 'आज') : d === yesterday ? t('Yesterday', 'हिजो') : date(at).split(',')[0] }
   const dealerPanel = (list: Data['dealers']) => {

@@ -1,12 +1,12 @@
 import { useId, useState, type HTMLAttributes, type ReactNode } from 'react'
-import { isPhone, normalizePhone } from '../../shared/types'
+import { isPersonName, isPhone, isShopName, normalizePhone } from '../../shared/types'
 import { useLang } from '../lib/i18n'
 import { play } from '../lib/sound'
 import { useToast } from '../lib/toast'
 import { CodeInput } from './CodeInput'
 
 export interface Field {
-  name: string; label: string; type?: string; hint?: string
+  name: string; label: string; type?: string; hint?: string; check?: 'person' | 'shop'
   inputMode?: HTMLAttributes<HTMLInputElement>['inputMode']; autoComplete?: string; maxLength?: number; min?: number; max?: number
 }
 interface Props { fields: Field[]; submit: string; onSubmit: (values: Record<string, string>) => Promise<unknown>; children?: ReactNode; className?: string }
@@ -26,12 +26,15 @@ export function ApiForm({ fields, submit, onSubmit, children, className = 'form-
     setError(code); setInPopup(popup)
     if (popup) play('error'); else toast(problem(code), 'error')
   }
-  return <form className={className} onSubmit={async event => {
+  return <form noValidate className={className} onSubmit={async event => {
     event.preventDefault()
     if (busy) return
     const form = event.currentTarget
     const values = Object.fromEntries(new FormData(form)) as Record<string, string>
     // A mistyped number is caught here, before a request is sent.
+    if (fields.some(f => !(values[f.name] ?? '').trim())) return report('required', form)
+    if (fields.some(f => f.check === 'person' && !isPersonName(values[f.name]))) return report('name', form)
+    if (fields.some(f => f.check === 'shop' && !isShopName(values[f.name]))) return report('shopName', form)
     if (fields.some(f => f.type === 'tel' && !isPhone(normalizePhone(values[f.name] ?? '')))) return report('phone', form)
     setBusy(true); setError('')
     try {

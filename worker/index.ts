@@ -1,12 +1,13 @@
 import { inPokhara } from '../shared/pokhara'
-import { isPhone, normalizePhone } from '../shared/types'
-import { checkPassword, endSession, hashPassword, requireDealer, startSession } from './auth'
+import { AREAS } from '../shared/pokhara'
+import { isPhone, isShopName, normalizePhone } from '../shared/types'
+import { checkPassword, endSession, hashPassword, randomToken, requireDealer, startSession } from './auth'
 import { adminAction, overview } from './admin'
 import { changePassword, clearAttempts, countAttempt, history, retryMessage } from './dealer'
 import type { Env } from './env'
 import { body, fail, HttpError, text } from './http'
 import { collectedNote, REMINDER_DUE } from './notify'
-import { board, cooldownMs, DEALERS, getDealer, join, sync } from './queue'
+import { board, cooldownMs, DEALERS, getDealer, join, personName, sync } from './queue'
 import { requestOtp, verifyOtp } from './otp'
 import { flushSms, smsEnabled } from './sms'
 import { notifyDealer, QueueRoom } from './realtime'
@@ -18,6 +19,12 @@ function pin(input: Record<string, unknown>): [number | null, number | null] {
   if (!input.lat && !input.lng) return [null, null]
   const lat = Number(input.lat), lng = Number(input.lng)
   return inPokhara(lat, lng) ? [lat, lng] : fail(400, 'invalid')
+}
+
+const areaName = (value: unknown) => AREAS.find(a => a.en === value)?.en ?? fail(400, 'area')
+const shopName = (value: unknown) => {
+  const name = text(value, 'shopName')
+  return isShopName(name) ? name : fail(400, 'shopName')
 }
 
 async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -66,11 +73,17 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (is('POST', '/join')) {
     await limit()
     const input = await body(req)
-    await verifyOtp(env, input)
+    // Check everything else first, so a mistake does not use up the code.
+    personName(input.name)
     const dealerId = Number(input.dealerId)
-    const result = await join(env, dealerId, input)
+    await getDealer(env, dealerId)
+    await verifyOtp(env, input)
+    // One household per phone handset too: a second SIM in the same browser does not get a second cylinder.
+    const known = req.headers.get('cookie')?.match(/(?:^|; )device=([a-f0-9]{48})/)?.[1]
+    const device = known ?? randomToken()
+    const result = await join(env, dealerId, input, device)
     notifyDealer(env, ctx, dealerId, 'queue')
-    return ok(result)
+    return ok(result, { 'set-cookie': `device=${device}; HttpOnly; Secure; SameSite=Strict; Path=/api; Max-Age=31536000` })
   }
   const complaint = path.match(/^\/requests\/([a-f0-9]{48})\/complaint$/)?.[1]
   if (complaint && req.method === 'POST') {
@@ -108,7 +121,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     if (path === '/dealer/signup') {
       if (!/\p{L}/u.test(password) || !/\p{N}/u.test(password)) fail(400, 'weak')
       const res = await env.DB.prepare('INSERT OR IGNORE INTO dealers (name, area, phone, password_hash, created_at, lat, lng) VALUES (?,?,?,?,?,?,?)')
-        .bind(text(input.name, 'name'), text(input.area, 'area'), phone, await hashPassword(password), Date.now(), ...pin(input)).run()
+        .bind(shopName(input.name), areaName(input.area), phone, await hashPassword(password), Date.now(), ...pin(input)).run()
       return res.meta.changes ? ok() : fail(409, 'exists')
     }
     await countAttempt(env, phone)
@@ -149,7 +162,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     return ok({ ok: true }, { 'set-cookie': await changePassword(env, id, input) })
   }
   if (path === '/dealer/location') {
-    await env.DB.prepare('UPDATE dealers SET area=?, lat=?, lng=? WHERE id=?').bind(text(input.area, 'area'), ...pin(input), id).run()
+    await env.DB.prepare('UPDATE dealers SET area=?, lat=?, lng=? WHERE id=?').bind(areaName(input.area), ...pin(input), id).run()
     return ok()
   }
   if (path === '/dealer/retry') return ok(await retryMessage(env, id, Number(input.id)))

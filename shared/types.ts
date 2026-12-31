@@ -20,3 +20,10 @@ export function normalizePhone(input: string) {
   return digits.replace(/^(\+977|00977|977)(?=\d{10}$)/, '')
 }
 export const isPhone = (phone: string) => /^9[678]\d{8}$/.test(phone)
+
+const tidy = (s: string) => s.trim().replace(/\s+/g, ' ')
+const twoLetters = /\p{L}.*\p{L}/u
+/** A person: letters (any script, with vowel signs), spaces, dot, apostrophe, hyphen. */
+export const isPersonName = (s: string) => { const v = tidy(s); return v.length <= 80 && twoLetters.test(v) && /^[\p{L}\p{M}\p{Join_Control} .'-]+$/u.test(v) }
+/** A shop may also use digits and & , ( ) / but still needs letters. */
+export const isShopName = (s: string) => { const v = tidy(s); return v.length <= 100 && twoLetters.test(v) && /^[\p{L}\p{M}\p{N}\p{Join_Control} .,'&()/-]+$/u.test(v) }

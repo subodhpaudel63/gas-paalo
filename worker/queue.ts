@@ -1,5 +1,5 @@
 import type { Board, Dealer, Lang } from '../shared/types'
-import { isPhone, normalizePhone } from '../shared/types'
+import { isPersonName, isPhone, normalizePhone } from '../shared/types'
 import { randomToken } from './auth'
 import type { Env } from './env'
 import { fail, text } from './http'
@@ -9,6 +9,13 @@ const MAX_BATCH = 500
 const DAY = 86_400_000
 /** Stops one number from joining and cancelling over and over, which also sends an SMS each time. */
 const JOINS_PER_DAY = 3
+/** This many missed pickups in 30 days pauses the number for a week. */
+const MISSED_LIMIT = 2
+
+export const personName = (value: unknown) => {
+  const name = text(value, 'name', 2, 80)
+  return isPersonName(name) ? name : fail(400, 'name')
+}
 
 /** How long a number must wait after collecting before it can join any queue again. 0 turns it off. */
 export const cooldownMs = (env: Env) => {
@@ -74,17 +81,22 @@ export async function sync(env: Env, dealerId: number) {
 }
 
 /** Says why a join was refused. */
-async function refuse(env: Env, phone: string, now: number) {
+async function refuse(env: Env, phone: string, now: number, device: string | null) {
   const row = await env.DB.prepare(`SELECT MAX(r.collected_at) AS collected, MAX(r.status IN ('WAITING','OFFERED')) AS active
     FROM requests r JOIN households h ON h.id=r.household_id WHERE h.phone=?`).bind(phone).first<{ collected: number | null; active: number | null }>()
   if (row?.active) fail(409, 'duplicate')
   const until = (row?.collected ?? 0) + cooldownMs(env)
   if (row?.collected && until > now) fail(409, 'cooldown', { until })
+  const missed = await env.DB.prepare(`SELECT COUNT(*) AS n, MAX(r.expires_at) AS last FROM requests r JOIN households h ON h.id=r.household_id
+    WHERE h.phone=? AND r.status='EXPIRED' AND r.expires_at>?`).bind(phone, now - 30 * DAY).first<{ n: number; last: number }>()
+  if (missed && missed.n >= MISSED_LIMIT && missed.last > now - 7 * DAY) fail(409, 'noshow', { until: missed.last + 7 * DAY })
+  if (device && await env.DB.prepare(`SELECT 1 FROM requests WHERE device=? AND (status IN ('WAITING','OFFERED') OR (status='COLLECTED' AND collected_at>?))`)
+    .bind(device, now - cooldownMs(env)).first()) fail(409, 'device')
   fail(429, 'limit')
 }
 
-export async function join(env: Env, dealerId: number, input: Record<string, unknown>) {
-  const name = text(input.name, 'name', 2, 80)
+export async function join(env: Env, dealerId: number, input: Record<string, unknown>, device: string | null = null) {
+  const name = personName(input.name)
   const phone = normalizePhone(String(input.phone ?? ''))
   if (!isPhone(phone)) fail(400, 'phone')
   const language: Lang = input.language === 'en' ? 'en' : 'ne'
@@ -100,10 +112,13 @@ export async function join(env: Env, dealerId: number, input: Record<string, unk
     const [, request] = await env.DB.batch([
       env.DB.prepare(`INSERT INTO households (name, phone, language) VALUES (?1,?2,?3) ON CONFLICT(phone) DO UPDATE SET name=?1, language=?3
         WHERE NOT EXISTS (SELECT 1 FROM requests WHERE household_id=households.id AND status IN ('WAITING','OFFERED'))`).bind(name, phone, language),
-      env.DB.prepare(`INSERT INTO requests (token, household_id, dealer_id, created_at) SELECT ?1, h.id, ?2, ?3 FROM households h WHERE h.phone=?4
+      env.DB.prepare(`INSERT INTO requests (token, household_id, dealer_id, created_at, device) SELECT ?1, h.id, ?2, ?3, ?7 FROM households h WHERE h.phone=?4
         AND NOT EXISTS (SELECT 1 FROM requests WHERE household_id=h.id AND status='COLLECTED' AND collected_at>?5)
-        AND (SELECT COUNT(*) FROM requests WHERE household_id=h.id AND created_at>?6) < ${JOINS_PER_DAY}`)
-        .bind(token, dealerId, now, phone, now - cooldownMs(env), now - DAY),
+        AND (SELECT COUNT(*) FROM requests WHERE household_id=h.id AND created_at>?6) < ${JOINS_PER_DAY}
+        AND NOT EXISTS (SELECT 1 FROM requests WHERE household_id=h.id AND status='EXPIRED' AND expires_at>?8
+          AND (SELECT COUNT(*) FROM requests WHERE household_id=h.id AND status='EXPIRED' AND expires_at>?9) >= ${MISSED_LIMIT})
+        AND NOT EXISTS (SELECT 1 FROM requests WHERE device=?7 AND (status IN ('WAITING','OFFERED') OR (status='COLLECTED' AND collected_at>?5)))`)
+        .bind(token, dealerId, now, phone, now - cooldownMs(env), now - DAY, device, now - 7 * DAY, now - 30 * DAY),
       env.DB.prepare(`INSERT INTO messages (request_id, kind, phone, body, created_at) SELECT id, 'joined', ?, ?, ? FROM requests WHERE token=?`).bind(phone, message, now, token),
     ])
     added = request.meta.changes
@@ -111,7 +126,7 @@ export async function join(env: Env, dealerId: number, input: Record<string, unk
     if (String(error).includes('UNIQUE')) fail(409, 'duplicate')
     throw error
   }
-  if (!added) await refuse(env, phone, now)
+  if (!added) await refuse(env, phone, now, device)
   await sync(env, dealerId)
   return { token }
 }

@@ -7,6 +7,7 @@ import type { DealerQueue } from '../../shared/types'
 import { ApiForm } from '../components/ApiForm'
 import { Avatar, Badge, Center, ErrorNote, Loading, PageHeader, StatGrid } from '../components/ui'
 import { FormDialog } from '../components/FormDialog'
+import { DragSheet } from '../components/DragSheet'
 import { api, useResource } from '../lib/api'
 import { phoneField } from '../lib/fields'
 import { areaOf } from '../../shared/pokhara'
@@ -20,8 +21,9 @@ export function SupplierAuth({ signup = false }: { signup?: boolean }) {
   const toast = useToast()
   const fields = [{ ...phoneField(t('Mobile number', 'मोबाइल नम्बर')), autoComplete: 'username' },
     { name: 'password', label: t('Password', 'पासवर्ड'), type: 'password', autoComplete: signup ? 'new-password' : 'current-password', hint: signup ? t('8 or more characters, with a letter and a number.', 'अक्षर र अङ्क सहित कम्तीमा ८।') : undefined }]
-  const extra = [{ name: 'name', label: t('Shop name', 'पसलको नाम') }]
-  return <Center>
+  const extra = [{ name: 'name', label: t('Shop name', 'पसलको नाम'), check: 'shop' as const }]
+  const Box = signup ? DragSheet : Center
+  return <Box>
     <PageHeader title={signup ? t('Register as a supplier', 'आपूर्तिकर्ता दर्ता') : t('Supplier login', 'आपूर्तिकर्ता लगइन')} />
     <ApiForm key={String(signup)} fields={signup ? [...extra, ...fields] : fields} submit={signup ? t('Register', 'दर्ता गर्नुहोस्') : t('Log in', 'लगइन')}
       onSubmit={async values => {
@@ -30,7 +32,7 @@ export function SupplierAuth({ signup = false }: { signup?: boolean }) {
         navigate(signup ? '/supplier/login' : '/supplier')
       }}>{signup && <LocationFields />}</ApiForm>
     <p><Link className="text-link" to={signup ? '/supplier/login' : '/supplier/register'}>{signup ? t('I have an account', 'मेरो खाता छ') : t('Register as a supplier', 'आपूर्तिकर्ता दर्ता')}</Link></p>
-  </Center>
+  </Box>
 }
 
 export function DealerPage() {
@@ -57,7 +59,7 @@ export function DealerPage() {
         <PageHeader title={dealer.name} lead={`${dealer.area} · ${today} · ${t('updated', 'अपडेट')} ${time(updatedAt)}`}>
           <div className="page-actions">
             <FormDialog label={t('Register walk-in', 'काउन्टरमा दर्ता')} className="button secondary">{close =>
-              <ApiForm className="form-stack" fields={[{ name: 'name', label: t('Full name', 'पूरा नाम') }, phoneField(t('Mobile number', 'मोबाइल नम्बर'))]} submit={t('Register', 'दर्ता गर्नुहोस्')}
+              <ApiForm className="form-stack" fields={[{ name: 'name', label: t('Full name', 'पूरा नाम'), check: 'person' as const }, phoneField(t('Mobile number', 'मोबाइल नम्बर'))]} submit={t('Register', 'दर्ता गर्नुहोस्')}
                 onSubmit={async v => { await api('/dealer/walkin', { ...v, language: lang }); close(); await done(t('Household registered.', 'घरपरिवार दर्ता भयो।')) }} />}</FormDialog>
             <FormDialog label={t('Add stock', 'स्टक थप्नुहोस्')} className="button primary">{close =>
               <ApiForm className="form-stack" fields={[{ name: 'quantity', label: t('Cylinders received', 'प्राप्त सिलिन्डर'), type: 'number', inputMode: 'numeric', min: 1, max: 500 }]} submit={t('Add stock', 'स्टक थप्नुहोस्')}

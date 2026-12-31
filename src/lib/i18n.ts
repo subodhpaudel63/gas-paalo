@@ -6,8 +6,11 @@ export const LangContext = createContext<{ lang: Lang; toggle: () => void }>({ l
 const errors: Record<string, [string, string]> = {
   weak: ['Use at least 8 characters with a letter and a number.', 'अक्षर र अङ्क सहित कम्तीमा ८ राख्नुहोस्।'],
   setup: ['The database needs an update. Run the database migrations.', 'डाटाबेस अद्यावधिक गर्न आवश्यक छ।'],
-  name: ['Enter a full name.', 'पूरा नाम लेख्नुहोस्।'],
-  area: ['Enter the area.', 'क्षेत्र लेख्नुहोस्।'],
+  name: ['Enter a full name using letters only.', 'अक्षरमा मात्र पूरा नाम लेख्नुहोस्।'],
+  area: ['Choose an area from the list.', 'सूचीबाट क्षेत्र छान्नुहोस्।'],
+  shopName: ['Enter a shop name with letters.', 'अक्षर भएको पसलको नाम लेख्नुहोस्।'],
+  device: ['This phone already has a request or collected recently. Ask your dealer for help.', 'यो फोनबाट पहिले नै पालो लिइएको छ। विक्रेतालाई सोध्नुहोस्।'],
+  required: ['Fill in every field.', 'सबै विवरण भर्नुहोस्।'],
   phone: ['Enter a 10-digit mobile number starting 96, 97 or 98.', '९६, ९७ वा ९८ बाट सुरु हुने १० अङ्कको नम्बर लेख्नुहोस्।'],
   password: ['Use at least 8 characters.', 'कम्तीमा ८ अक्षर राख्नुहोस्।'],
   limit: ['This number has joined too many times today. Try again tomorrow.', 'यो नम्बरबाट आज धेरै पटक पालो लिइयो। भोलि प्रयास गर्नुहोस्।'],
@@ -53,6 +56,7 @@ export function useLang() {
     problem: (code: string) => {
       const [key, until] = code.split(':')
       if (key === 'cooldown') return t(`This number collected a cylinder recently. It can join again after ${date(Number(until))}.`, `यो नम्बरले हालै सिलिन्डर लिएको छ। ${date(Number(until))} पछि फेरि पालो लिन सकिन्छ।`)
+      if (key === 'noshow') return t(`Pickups were missed. This number can join again after ${date(Number(until))}.`, `सिलिन्डर लिन नआएकाले ${date(Number(until))} पछि मात्र पालो लिन सकिन्छ।`)
       return t(...(errors[key] ?? ['Something went wrong. Try again.', 'केही गडबड भयो। फेरि प्रयास गर्नुहोस्।']))
     },
     num: (n: number) => n.toLocaleString(lang === 'ne' ? 'ne-NP' : 'en-US'),

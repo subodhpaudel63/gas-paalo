@@ -4,6 +4,7 @@ import { Info, Users } from 'lucide-react'
 import type { Dealer, RequestView, Status } from '../../shared/types'
 import { ApiForm } from '../components/ApiForm'
 import { Center, ConfirmButton, EmptyState, ErrorNote, Loading, PageHeader, StatusBadge } from '../components/ui'
+import { DragSheet } from '../components/DragSheet'
 import { api, useResource } from '../lib/api'
 import { phoneField } from '../lib/fields'
 import { useLang } from '../lib/i18n'
@@ -55,18 +56,18 @@ export function Join() {
   const toast = useToast()
   const { data: dealers, error, reload } = useResource<Dealer[]>('/dealers')
   const last = localStorage.getItem('request')
-  return <Center>
+  return <DragSheet>
     <PageHeader title={t('Join a gas queue', 'ग्यासको पालो लिनुहोस्')} />
     {last && <p className="notice"><Users size={18} aria-hidden="true" /><Link className="text-link" to={`/request/${last}`}>{t('View my request', 'मेरो पालो हेर्नुहोस्')}</Link></p>}
     {!dealers ? (error ? <ErrorNote code={error} retry={reload} /> : <Loading />)
       : dealers.length === 0 ? <EmptyState>{t('No dealers are available yet.', 'अहिले कुनै विक्रेता उपलब्ध छैन।')}</EmptyState> :
       <ApiForm submit={otp.sent ? t('Join queue', 'पालो लिनुहोस्') : t('Send code', 'कोड पठाउनुहोस्')}
-        fields={[{ name: 'name', label: t('Full name', 'पूरा नाम'), autoComplete: 'name' }, phoneField(t('Mobile number', 'मोबाइल नम्बर')), ...otp.fields]}
+        fields={[{ name: 'name', label: t('Full name', 'पूरा नाम'), autoComplete: 'name', check: 'person' }, phoneField(t('Mobile number', 'मोबाइल नम्बर')), ...otp.fields]}
         onSubmit={async values => {
           if (!values.otp) return otp.send(values.phone)
           const { token } = await api<{ token: string }>('/join', { ...values, language: lang }).catch((e: Error) => {
             // The code is used up by now, so go back to the first step.
-            if (/^(cooldown|limit|duplicate)/.test(e.message)) otp.reset()
+            if (/^(cooldown|limit|duplicate|device|noshow)/.test(e.message)) otp.reset()
             throw e
           })
           toast(t('You are in the queue.', 'तपाईं पालोमा हुनुहुन्छ।'))
@@ -78,7 +79,7 @@ export function Join() {
           <span className="input-box select-box"><select name="dealerId">{dealers.map(d => <option key={d.id} value={d.id}>{d.name}, {d.area} · {num(d.waiting)} {t('waiting', 'प्रतीक्षामा')}</option>)}</select></span>
         </label>
       </ApiForm>}
-  </Center>
+  </DragSheet>
 }
 
 /** Time left, in words. */

@@ -10,11 +10,9 @@ const cues: Record<Cue, [number, number, number][]> = {
 }
 
 let audio: AudioContext | undefined
-export const soundOn = () => localStorage.getItem('sound') !== 'off'
-export const setSoundOn = (on: boolean) => localStorage.setItem('sound', on ? 'on' : 'off')
 
 export function play(cue: Cue) {
-  if (!soundOn() || audio?.state !== 'running') return
+  if (audio?.state !== 'running') return
   for (const [pitch, start, length] of cues[cue]) {
     const tone = audio.createOscillator(), volume = audio.createGain()
     const from = audio.currentTime + start
